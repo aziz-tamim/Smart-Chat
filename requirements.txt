@@ -1,0 +1,15 @@
+streamlit>=1.50
+langchain-core>=0.3
+langchain-groq>=0.2
+groq>=0.11
+python-dotenv>=1.0
+pypdf>=5.0
+python-docx>=1.1
+pillow>=10.0
+ddgs>=9.0
+langdetect>=1.0
+
+# development / QA only
+pytest>=8.0
+playwright>=1.40
+gTTS>=2.5      # only to make sample speech for tests
