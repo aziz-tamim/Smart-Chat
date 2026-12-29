@@ -70,7 +70,7 @@ code, pre { font-family: "Cascadia Code", Consolas, "SFMono-Regular", monospace 
 [data-testid="stSidebar"] .st-key-new_chat button p { color: var(--on_accent); }
 [data-testid="stSidebar"] .st-key-new_chat button > div { justify-content: center; }
 [data-testid="stSidebar"] .st-key-new_chat button:hover { background: var(--accent_dark); color: var(--on_accent); }
-[data-testid="stSidebar"] .st-key-theme_toggle button { justify-content: center; padding: .3rem; min-height: 2.2rem; border-radius: 999px;
+[data-testid="stSidebar"] .st-key-theme_toggle button { justify-content: center; padding: 0; width: 2.4rem !important; min-width: 2.4rem; height: 2.4rem; min-height: 2.4rem; aspect-ratio: 1 / 1; border-radius: 50% !important;
   border: 1px solid var(--border); background: var(--surface); }
 [data-testid="stSidebar"] .st-key-theme_toggle button > div { justify-content: center; }
 [data-testid="stSidebar"] .st-key-theme_toggle button, [data-testid="stSidebar"] .st-key-theme_toggle button * { color: var(--text) !important; }

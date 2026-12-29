@@ -7,6 +7,7 @@ import html
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import streamlit as st
@@ -438,14 +439,15 @@ def generate_reply():
             question, bool(conv["documents"]), bool(last.get("images"))))
         if do_search:
             with st.spinner("Searching the web…"):
-                helper = llm.build_model(helper_model_id(), 0.0, key)
-                query = llm.make_search_query(helper, messages)
-                web = search.web_search(query, k=6, extra_queries=(question,))
-            if web:
-                with st.spinner("Reading the top results…"):
-                    web = search.enrich(web, pages=3)
-                web_images = search.pictures(web, query)
-            else:
+                helper = llm.build_model(helper_model_id(), 0.0, key, quick=True)
+                query = llm.make_search_query(helper, messages)         # skipped for plain English questions
+                with ThreadPoolExecutor(max_workers=1) as pool:          # pictures are looked up while the search runs
+                    hits = pool.submit(search.image_search, query, 6)
+                    web = search.web_search(query, k=6, extra_queries=(question,))
+                    if web:
+                        web = search.enrich(web, pages=3)
+                    web_images = search.pictures(web, query, hits=hits.result()) if web else []
+            if not web:
                 web_note = "Web search returned nothing, so this answer could not be checked online."
         spoke_lang = next((m.get("voice_lang") for m in reversed(messages[-3:]) if m.get("voice_lang")), "")
         system = llm.build_system_prompt(persona, style, excerpts, instructions,
@@ -463,14 +465,15 @@ def generate_reply():
         order = [model_id] + ([] if has_pics else [m for m in AVAILABLE.values() if m != model_id])
         candidates = [m for m in order if not _cooling(m)] + [m for m in order if _cooling(m)]   # used-up ones last
         for n, cand in enumerate(candidates):
-            model = llm.build_model(cand, temperature, key)
+            model = llm.build_model(cand, temperature, key, quick=persona != "Coding Helper")   # low reasoning effort = words appear sooner
             try:
                 with st.spinner("Thinking…"):  # outside the bubble: a failure must not leave an empty one
                     stream = llm.stream_reply(model, lc)
                     first = next(stream, None)  # surfaces auth/network errors before streaming starts
             except Exception as exc:
-                if llm.is_rate_limit(exc) and n < len(candidates) - 1:
-                    _cooldowns()[cand] = time.time() + 600     # skip it for 10 minutes, try the next one quietly
+                if llm.is_transient(exc) and n < len(candidates) - 1:
+                    if llm.is_rate_limit(exc):
+                        _cooldowns()[cand] = time.time() + 120   # skip it for a while, try the next one quietly
                     continue
                 raise
             if cand != model_id:
@@ -498,7 +501,7 @@ def generate_reply():
         if note:
             entry["note"] = note
         if followups_on and not re.search(r"\b(?:translate|translation|convert|rewrite|rephrase|paraphrase|proofread|correct|in english|to english)\b", question, re.I):
-            entry["followups"] = llm.suggest_followups(model, question, entry["content"])
+            entry["followups"] = llm.suggest_followups(llm.build_model(cand, 0.5, key, quick=True), question, entry["content"])
         messages.append(entry)
         st.session_state.speak_id = msg_id(entry) if should_speak(messages[-2]) else None
         storage.save(conv)

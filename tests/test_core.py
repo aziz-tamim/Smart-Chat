@@ -347,7 +347,7 @@ def test_web_search_falls_through_backends_and_never_raises(monkeypatch):
             return [{"title": "T", "href": "http://x.test", "body": "snippet"}]
     monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
     out = search.web_search("python release")
-    assert out == [{"title": "T", "url": "http://x.test", "snippet": "snippet"}] and tried == ["yahoo", "google", "auto"]
+    assert out == [{"title": "T", "url": "http://x.test", "snippet": "snippet"}] and tried[:2] == ["yahoo", "google"] and "auto" in tried
 
     class Dead(FakeDDGS):
         def text(self, *a, **k): raise RuntimeError("blocked")
@@ -437,3 +437,55 @@ def test_summarize_this_document_always_sees_the_document():
     got = rag.retrieve("Summarize the key points of this document", docs)
     assert len(got) == 8 and got[0][1].startswith("chunk number 0") and got == sorted(got, key=lambda e: int(e[1].split()[2]))
     assert rag.retrieve("anything at all here", {}) == []
+
+
+def test_plain_english_search_needs_no_rewrite_but_banglish_does():
+    f = lambda *m: llm.simple_query([{"role": "user", "content": x} for x in m])
+    assert f("Who is the current Prime Minister of Japan?") == "Who is the current Prime Minister of Japan"
+    assert f("Tell me about Feni") == "Feni"
+    assert f("Compact Polytechnic Institute khota obosthito ?") is None
+    assert f("বাংলাদেশের রাজধানী কোথায়?") is None
+    assert f("tell me about Feni", "what is its population?") is None          # leans on the earlier message
+
+
+def test_search_is_cached_and_engines_asked_together(monkeypatch):
+    import time as _t
+    from chatbot import search
+    calls = []
+
+    def fake(q, k, backend):
+        calls.append(backend)
+        if backend == "yahoo":
+            _t.sleep(2)                       # a slow engine must not hold the answer back
+            return []
+        return [{"title": "T", "url": "https://x.org", "snippet": "s"}] if backend == "google" else []
+    monkeypatch.setattr(search, "_engine_rows", fake)
+    search._CACHE.clear()
+    t0 = _t.time()
+    r = search.web_search("unique cache test query", k=3)
+    assert r and r[0]["url"] == "https://x.org" and _t.time() - t0 < 1.5
+    n = len(calls)
+    assert search.web_search("unique cache test query", k=3) and len(calls) == n    # second time: from the cache
+
+
+def test_enrich_never_waits_for_a_slow_page(monkeypatch):
+    import time as _t
+    from chatbot import search
+
+    def fake(url, *a, **k):
+        if "slow" in url:
+            _t.sleep(5)
+        return ("text " * 80, "")
+    monkeypatch.setattr(search, "page_info", fake)
+    rows = [{"title": "a", "url": "https://slow.example/1", "snippet": ""}, {"title": "b", "url": "https://fast.example/2", "snippet": ""},
+            {"title": "fb", "url": "https://www.facebook.com/x", "snippet": ""}]
+    t0 = _t.time()
+    out = search.enrich(rows, pages=2, deadline=1.0)
+    assert _t.time() - t0 < 2 and "page" in out[1] and "page" not in out[0] and "page" not in out[2]
+
+
+def test_generic_and_blocked_pictures_are_skipped():
+    from chatbot import search
+    assert not search._hotlinkable("https://s.w.org/images/home/wordpress-logo.png")
+    assert not search._hotlinkable("https://scontent.xx.fbcdn.net/v/photo.jpg")
+    assert search._hotlinkable("https://cpifeni.edu.bd/images/campus-building.jpg")

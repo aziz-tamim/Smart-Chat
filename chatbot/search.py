@@ -44,42 +44,79 @@ def _wikipedia(query: str, k: int) -> list[dict]:
     return out[:k]
 
 
-def web_search(query: str, k: int = 5, budget: float = 20.0, extra_queries: tuple[str, ...] = ()) -> list[dict]:
+_CACHE: dict = {}
+CACHE_SECONDS = 600
+
+
+def _cached(key):
+    hit = _CACHE.get(key)
+    return hit[1] if hit and time.time() - hit[0] < CACHE_SECONDS else None
+
+
+def _engine_rows(q: str, k: int, backend: str) -> list[dict]:
+    from ddgs import DDGS
+    try:
+        rows = DDGS(timeout=4).text(q, max_results=k, backend=backend)
+    except Exception:
+        return []
+    return [{"title": r.get("title", "")[:120], "url": r["href"], "snippet": r.get("body", "")[:400]}
+            for r in rows or [] if r.get("href")]
+
+
+def web_search(query: str, k: int = 5, budget: float = 8.0, extra_queries: tuple[str, ...] = ()) -> list[dict]:
     """Return up to k results: [{'title', 'url', 'snippet'}], best match first. Never raises.
-    Tries several free engines (and a second wording) before giving up."""
+    Asks several free engines at the same time and uses whoever answers first (a repeat question is instant)."""
     query = " ".join(query.split())[:250]
     if not query:
         return []
+    key = ("web", query, k)
+    if (hit := _cached(key)) is not None:
+        return [dict(r) for r in hit]
     try:
-        from ddgs import DDGS
+        import ddgs  # noqa: F401
     except ImportError:
         return []
-    deadline = time.time() + budget
-    seen, out = set(), []
-    for q in (query, *[" ".join(e.split())[:250] for e in extra_queries if e.strip()]):
-        for attempt in range(2):
-            for backend in BACKENDS:
-                if time.time() > deadline:
-                    break
-                try:
-                    rows = DDGS(timeout=6).text(q, max_results=k, backend=backend)
-                except Exception:
-                    continue
-                for r in rows or []:
-                    url = r.get("href", "")
-                    if url and url not in seen:
-                        seen.add(url)
-                        out.append({"title": r.get("title", "")[:120], "url": url, "snippet": r.get("body", "")[:400]})
-                if out:
-                    break
-            if out or time.time() > deadline:
+    from concurrent.futures import FIRST_COMPLETED, wait
+    wordings = [query]
+    for e in extra_queries:                                   # a second wording, unless it is the same question
+        e = " ".join(e.split())[:250]
+        if e and re.sub(r"\W+", " ", e.lower()).strip() != re.sub(r"\W+", " ", query.lower()).strip():
+            wordings.append(e)
+    ex = ThreadPoolExecutor(max_workers=len(BACKENDS) * len(wordings) * 2 + 1)
+    wiki = ex.submit(_wikipedia, query, k)                      # fast and free: last resort
+    pending: set = set()
+
+    def launch(backends):
+        pending.update(ex.submit(_engine_rows, q, k, b) for q in wordings for b in backends)
+    launch(BACKENDS[:2])                                        # start gently: a burst of requests gets throttled
+    start = time.time()
+    deadline, out = start + budget, []
+    stage, retried = 1, False
+    try:
+        while time.time() < deadline and not out:
+            done, still = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED) if pending else (set(), set())
+            pending.difference_update(done)
+            for f in done:
+                out = f.result() or out
+            if out:
                 break
-            time.sleep(1.0)                                   # engines sometimes refuse a burst: wait and retry once
-        if len(out) >= k:
-            break
-    if not out:
-        out = _wikipedia(query, k)
-    return _rank(out, query)[:k]
+            if stage == 1 and (time.time() - start > 2.5 or not pending):
+                launch(BACKENDS[2:]); stage = 2                 # first engines silent or empty: ask the others too
+            elif stage == 2 and not pending and not retried:
+                time.sleep(1.0); launch(BACKENDS); retried = True   # everybody said "nothing": one more try
+            elif not pending:
+                break
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)           # do not wait for the slower engines
+    if not out:                                                # Wikipedia only if it really is about the question
+        try:
+            out = [r for r in wiki.result(timeout=5) if _relevant(r["title"] + " " + r["snippet"], query, 0.5)]
+        except Exception:
+            out = []
+    out = _rank(out, query)[:k]
+    if out:
+        _CACHE[key] = (time.time(), [dict(r) for r in out])
+    return out
 
 
 def _relevant(text: str, query: str, need: float = 0.6) -> bool:
@@ -90,11 +127,15 @@ def _relevant(text: str, query: str, need: float = 0.6) -> bool:
 _NO_HOTLINK = ("fbcdn.net", "cdninstagram.com", "fbsbx.com", "licdn.com", "twimg.com")   # these refuse to show in other pages
 
 
+_GENERIC_IMAGE = re.compile(r"logo|favicon|sprite|placeholder|default[-_.]|avatar|wordpress\.org|gravatar|blank|icon[-_.]|/emoji|badge", re.I)
+
+
 def _hotlinkable(url: str) -> bool:
-    return not any(h in url for h in _NO_HOTLINK)
+    """Not a host that blocks other pages, and not a site logo / default picture."""
+    return not any(h in url for h in _NO_HOTLINK) and not _GENERIC_IMAGE.search(url)
 
 
-def pictures(results: list[dict], query: str, n: int = 3) -> list[dict]:
+def pictures(results: list[dict], query: str, n: int = 3, hits: list[dict] | None = None) -> list[dict]:
     """Pictures for an answer: first the main photo of the matching result pages, then image-search hits whose
     title or page really mention the thing searched (irrelevant pictures are worse than none)."""
     out, seen = [], set()
@@ -102,7 +143,7 @@ def pictures(results: list[dict], query: str, n: int = 3) -> list[dict]:
         if r.get("image") and _hotlinkable(r["image"]) and _relevant(r["title"] + " " + r["snippet"] + " " + r["url"], query, 0.5) and r["image"] not in seen:
             seen.add(r["image"])
             out.append({"thumb": r["image"], "url": r["url"], "title": r["title"]})
-    for im in image_search(query, n=6):
+    for im in (hits if hits is not None else image_search(query, n=6)):
         if len(out) >= n:
             break
         if im["thumb"] not in seen and _hotlinkable(im["thumb"]) and _relevant(im["title"] + " " + im["url"], query):
@@ -111,8 +152,18 @@ def pictures(results: list[dict], query: str, n: int = 3) -> list[dict]:
     return out[:n]
 
 
-def image_search(query: str, n: int = 3, budget: float = 10.0) -> list[dict]:
+def image_search(query: str, n: int = 3, budget: float = 6.0) -> list[dict]:
     """Image-search hits: [{'thumb', 'url' (page), 'title'}]. Never raises."""
+    key = ("img", " ".join(query.split())[:200], n)
+    if (hit := _cached(key)) is not None:
+        return [dict(r) for r in hit]
+    out = _image_search(query, n, budget)
+    if out:
+        _CACHE[key] = (time.time(), [dict(r) for r in out])
+    return out
+
+
+def _image_search(query: str, n: int, budget: float) -> list[dict]:
     try:
         from ddgs import DDGS
     except ImportError:
@@ -183,7 +234,7 @@ _OG = re.compile(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["
                  r'|<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)["\']', re.I)
 
 
-def page_info(url: str, limit: int = 1800, timeout: float = 5.0) -> tuple[str, str]:
+def page_info(url: str, limit: int = 1800, timeout: float = 3.5) -> tuple[str, str]:
     """(plain text, main picture URL) of a page; ('', '') on any problem. Small download, best effort."""
     import urllib.request
     from urllib.parse import urljoin
@@ -211,17 +262,27 @@ def page_text(url: str, limit: int = 1800, timeout: float = 5.0) -> str:
     return page_info(url, limit, timeout)[0]
 
 
-def enrich(results: list[dict], pages: int = 2) -> list[dict]:
-    """Add the text of the top pages (fetched in parallel) to the results as 'page'."""
-    top = results[:pages]
+_UNREADABLE = ("facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "linkedin.com",
+               "pinterest.com")                      # login walls / scripts: nothing useful to read
+
+
+def enrich(results: list[dict], pages: int = 2, deadline: float = 3.0) -> list[dict]:
+    """Add the text of the top readable pages (fetched in parallel, at most `deadline` seconds in total) as 'page'."""
+    from concurrent.futures import wait
+    top = [r for r in results if not any(h in domain(r["url"]) for h in _UNREADABLE)][:pages]
     if not top:
         return results
-    with ThreadPoolExecutor(max_workers=len(top)) as ex:
-        for r, (text, img) in zip(top, ex.map(lambda r: page_info(r["url"]), top)):
-            if text and len(text) > 200:
-                r["page"] = text
-            if img:
-                r["image"] = img
+    ex = ThreadPoolExecutor(max_workers=len(top))
+    futures = {ex.submit(page_info, r["url"]): r for r in top}
+    done, _ = wait(futures, timeout=deadline)
+    ex.shutdown(wait=False, cancel_futures=True)          # a slow site must not hold the answer back
+    for f in done:
+        text, img = f.result()
+        r = futures[f]
+        if text and len(text) > 200:
+            r["page"] = text
+        if img:
+            r["image"] = img
     return results
 
 

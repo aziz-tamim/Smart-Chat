@@ -180,16 +180,18 @@ def test_web_search_adds_cited_sources(monkeypatch):
     monkeypatch.setattr(search, "web_search", lambda q, **k: (seen.setdefault("q", q),
                         [{"title": "Python.org", "url": "https://python.org", "snippet": "latest"}])[1])
     monkeypatch.setattr(search, "enrich", lambda r, **k: r)
+    monkeypatch.setattr(search, "image_search", lambda *a, **k: [])
     at = make_app(monkeypatch, FakeModel())
     [s for s in at.selectbox if s.label == "Web search"][0].set_value("Always").run()
     at.chat_input[0].set_value("latest python version?").run()
-    assert not at.exception and seen["q"] == "latest python version?"
+    assert not at.exception and seen["q"] == "latest python version"        # plain English: used as is, no model call
     assert any("python.org" in str(b.proto.url) for b in at.get("link_button"))
 
 
 def test_web_search_failure_degrades_gracefully(monkeypatch):
     from chatbot import search
     monkeypatch.setattr(search, "web_search", lambda q, **k: [])
+    monkeypatch.setattr(search, "image_search", lambda *a, **k: [])
     at = make_app(monkeypatch, FakeModel())
     [s for s in at.selectbox if s.label == "Web search"][0].set_value("Always").run()
     at.chat_input[0].set_value("anything new?").run()

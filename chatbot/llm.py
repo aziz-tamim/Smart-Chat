@@ -6,9 +6,14 @@ from collections.abc import Iterator
 from .config import MAX_CONTEXT_CHARS, PERSONAS, STYLES
 
 
-def build_model(model_id: str, temperature: float, api_key: str):
+def build_model(model_id: str, temperature: float, api_key: str, quick: bool = False):
+    """quick=True is for small side jobs (search query, follow-ups): the reasoning models think less, so they answer sooner."""
     from langchain_groq import ChatGroq  # imported lazily so the UI can start without a key
-    return ChatGroq(model=model_id, temperature=temperature, api_key=api_key, max_retries=2, timeout=60)
+    extra = {"reasoning_effort": "low"} if quick and "gpt-oss" in model_id else {}
+    try:
+        return ChatGroq(model=model_id, temperature=temperature, api_key=api_key, max_retries=0, timeout=45, **extra)
+    except TypeError:                                                   # older langchain-groq without that option
+        return ChatGroq(model=model_id, temperature=temperature, api_key=api_key, max_retries=0, timeout=45)
 
 
 def available_models(api_key: str) -> set[str]:
@@ -33,9 +38,33 @@ IDENTITY = (
 )
 
 
+_BANGLISH = re.compile(r"\b(?:kothay|kotha|khota|kutha|kivabe|kemon|keno|kobe|koto|kon|kara|ki|ache|nai|obosthito|er|ta|ke|"
+                       r"amar|tomar|bolo|bolun|dao|den|hobe|hoy|korbo|kore)\b", re.I)
+_REFERS_BACK = re.compile(r"\b(?:it|its|that|this|those|these|they|them|there|he|she|his|her|him|the same|more|also|and)\b", re.I)
+_FILLER = re.compile(r"^\s*(?:please\s+|pls\s+)?(?:can you |could you )?(?:tell me|let me know|explain|find out|search(?: the web)? for|google|look up)\s+(?:about\s+)?", re.I)
+
+
+def simple_query(messages: list[dict]) -> str | None:
+    """The question itself, lightly cleaned, when it is plain English that needs no rewriting (saves a model call).
+    None when a model should rewrite it: other scripts, Banglish, or a follow-up that leans on earlier messages."""
+    question = messages[-1]["content"].strip()
+    if not question.isascii() or _BANGLISH.search(question) or len(question) > 160:
+        return None
+    if len(messages) > 1 and _REFERS_BACK.search(question):
+        return None
+    cleaned = _FILLER.sub("", question).strip(" ?!.")
+    m = re.match(r"^where\s+(?:is|are|can i find)\s+(?:the\s+)?(.+?)(?:\s+(?:located|situated|exactly))?$", cleaned, re.I)
+    if m:                                                      # search engines do better with "<name> location address"
+        return f"{m.group(1)} location address"
+    return cleaned or None
+
+
 def make_search_query(model, messages: list[dict]) -> str:
     """Turn the latest question (plus recent context for follow-ups) into a good web-search query."""
     question = messages[-1]["content"].strip()
+    quick = simple_query(messages)
+    if quick:
+        return quick
     recent = "\n".join(f"{m['role']}: {m['content'][:300]}" for m in messages[-5:-1]) or "(none)"
     ask = ("Write ONE concise web search query (max 12 words) that finds the answer to the user's latest question. "
            "The user may write in Bangla, Banglish (Bangla in English letters), Hindi or any language: understand the "
@@ -186,6 +215,12 @@ def stream_reply(model, lc_messages) -> Iterator[str]:
 def clean_reply(text: str) -> str:
     """Normalise citation brackets some models emit (【1】 -> [1])."""
     return text.replace("【", "[").replace("】", "]")
+
+
+def is_transient(exc: Exception) -> bool:
+    """Worth trying another model for: rate limit, overloaded server or a dropped connection."""
+    low = f"{type(exc).__name__}: {exc}".lower()
+    return is_rate_limit(exc) or any(w in low for w in ("503", "502", "500", "overloaded", "timeout", "timed out", "connection"))
 
 
 def is_rate_limit(exc: Exception) -> bool:

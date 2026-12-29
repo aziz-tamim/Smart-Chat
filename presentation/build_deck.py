@@ -55,6 +55,8 @@ IMG = {
     "robot": b64(Image.open(SHOTS / "robot.png"), 700),
 }
 IMG["before"], IMG["after"] = before_after()
+IMG["aziz"] = b64(Image.open(HERE / "assets" / "aziz.jpg"), 420)
+IMG["shajid"] = b64(Image.open(HERE / "assets" / "shajid.jpg"), 420)
 
 # ------------------------------------------------------------------ slides
 def S(sid, cls, inner):
@@ -83,26 +85,29 @@ slides.append(S("title", "dark hero", f'''
 </div>
 <div class="right">{frame(IMG["hero_light"], "tilt")}</div>'''))
 
-team = [
-    ("AA", "Abdul Aziz", "Team Leader", "presenter"),
-    ("SI", "Shajidul Islam (Shajid)", "Assistant Leader", "presenter"),
-    ("AC", "Ayesha Israt Chadni", "Team Member", ""),
-    ("ES", "Eanur Sima", "Team Member", ""),
-    ("FA", "Fatema Akter", "Team Member", ""),
-]
-cards = "".join(f'<div class="person {c}"><div class="av">{i}</div><b>{n}</b><span>{r}</span>'
-                f'{"<em>Presenter</em>" if c else ""}</div>' for i, n, r, c in team)
-slides.append(S("team", "light", head("TEAM NEURALNEST", "আমাদের টিম", "The people behind Smart Chat") +
-                f'<div class="people">{cards}</div>'))
+USER_ICON = ('<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="ug" x1="0" y1="0" x2="1" y2="1">'
+             '<stop offset="0" stop-color="#9A98FA"/><stop offset="1" stop-color="#C7B6FF"/></linearGradient></defs>'
+             '<rect width="120" height="120" fill="url(#ug)"/><circle cx="60" cy="46" r="21" fill="#fff" opacity=".95"/>'
+             '<path d="M18 120c2-27 20-40 42-40s40 13 42 40z" fill="#fff" opacity=".95"/></svg>')
 
-slides.append(S("problem", "light", head("THE PROBLEM", "সমস্যাটা কোথায়?", "Why we built it") + '''
-<div class="grid3">
- <div class="card"><div class="ico">💳</div><h3>ভালো ফিচার পেইড</h3><p>বেশিরভাগ শক্তিশালী AI টুল সাবস্ক্রিপশন ছাড়া পুরোটা পাওয়া যায় না — স্টুডেন্টদের জন্য কঠিন।</p><small>Best features sit behind a paywall</small></div>
- <div class="card"><div class="ico">🎙️</div><h3>বাংলা ভয়েস ভুল বোঝে</h3><p>বাংলা বললে স্পিচ-মডেল অনেক সময় হিন্দি ধরে নেয় — আমরা নিজেরাই এটা দেখেছি।</p><small>Bangla speech is often mistaken for Hindi</small></div>
- <div class="card"><div class="ico">❓</div><h3>উত্তর ঠিক কিনা বোঝা যায় না</h3><p>AI আত্মবিশ্বাসের সাথে ভুল বলে, সোর্স দেখায় না — একে বলে <b>hallucination</b>।</p><small>No sources = no way to verify</small></div>
-</div>'''))
 
-slides.append(S("solution", "light", head("OUR SOLUTION", "আমাদের সমাধান: <span class='grad'>Smart Chat</span>", "One chatbot — free, Bangla-friendly, trustworthy, multimodal") + '''
+def person(photo, name, role, big=False):
+    av = f'<img src="{photo}" alt="">' if photo else USER_ICON
+    return (f'<div class="member {"chief" if big else ""}"><div class="pic">{av}</div><b>{name}</b><span>{role}</span></div>')
+
+
+slides.append(S("team", "light", head("OUR TEAM", "আমাদের টিম", "Team NeuralNest") + f'''
+<div class="leaders">{person(IMG["aziz"], "Abdul Aziz", "Team Leader", True)}{person(IMG["shajid"], "Shajidul Islam", "Assistant", True)}</div>
+<div class="mlabel">Team Members</div>
+<div class="members">{person(None, "Ayesha Israt", "Team Member")}{person(None, "Eanur Sima", "Team Member")}{person(None, "Fatema Akter", "Team Member")}</div>'''))
+
+slides.append(S("why", "light", head("WHY SMART CHAT", "সমস্যা ও আমাদের সমাধান", "Three problems we saw → one free app that fixes them") + '''
+<div class="probs">
+ <div class="prob"><span>💳</span><b>ভালো ফিচার পেইড</b></div>
+ <div class="prob"><span>🎙️</span><b>বাংলা ভয়েস ভুল বোঝে</b></div>
+ <div class="prob"><span>❓</span><b>উত্তরের সোর্স নেই (hallucination)</b></div>
+</div>
+<div class="downarrow">▼</div>
 <div class="grid4">
  <div class="pillar p1"><div class="num">0৳</div><h3>100% ফ্রি</h3><p>কোনো পেইড টুল বা সাবস্ক্রিপশন নয়</p></div>
  <div class="pillar p2"><div class="num">বাং</div><h3>বাংলা-বান্ধব</h3><p>ভয়েস ইনপুটে ৩২টি ভাষা, বাংলা সহ</p></div>
@@ -184,12 +189,13 @@ slides.append(S("demo", "dark demo", '''
 <div class="blob b1"></div><div class="blob b2"></div>
 <div class="tag">LIVE DEMO</div><h2 class="big">এবার লাইভ দেখি 🚀</h2>
 <div class="steps">
- <div class="step"><i>1</i><b>প্রশ্ন করা</b><span>stream হয়ে উত্তর আসে</span></div>
+ <div class="step"><i>1</i><b>প্রশ্ন করা</b><span>Explain how a hash table works with an example</span></div>
  <div class="step"><i>2</i><b>ওয়েব সার্চ</b><span>Where is Compact Polytechnic Institute located?</span></div>
  <div class="step"><i>3</i><b>বাংলা ভয়েস</b><span>মাইকে বাংলায় বলুন</span></div>
- <div class="step"><i>4</i><b>ছবি</b><span>make it black &amp; white · draw a robot</span></div>
+ <div class="step"><i>4</i><b>ছবি এডিট</b><span>ছবি দিন → make it black &amp; white</span></div>
  <div class="step"><i>5</i><b>ডার্ক মোড ও Edit</b><span>এক ক্লিকে থিম · মেসেজ এডিট</span></div>
-</div>'''))
+</div>
+<div class="demo-time">⏱ ~৫ মিনিট &nbsp;·&nbsp; Shajid চালায়, Aziz বোঝায়</div>'''))
 
 
 def box(t, s, cls=""):
@@ -208,7 +214,8 @@ slides.append(S("arch", "light", head("HOW IT WORKS", "ভেতরে কীভ
      {box("🎨 Pollinations (FLUX)", "ইমেজ জেনারেশন")}
      {box("💾 Local storage", "চ্যাট JSON · ছবি · সেটিংস")}</div>
 </div>
-<div class="stack"><span>Python</span><span>Streamlit</span><span>LangChain</span><span>Groq</span><span>Whisper</span><span>Pillow</span><span>pypdf · python-docx</span><span>ddgs</span><span>pytest · Playwright</span></div>'''))
+<div class="stats mini"><div class="stat"><div class="n">109</div><b>অটো টেস্ট</b></div><div class="stat"><div class="n">3</div><b>স্ক্রিন সাইজ</b></div><div class="stat"><div class="n">2</div><b>থিম (লাইট · ডার্ক)</b></div><div class="stat"><div class="n">E2E</div><b>আসল API পরীক্ষা</b></div></div>
+'''))
 
 slides.append(S("testing", "light", head("QUALITY", "ঠিকঠাক চলছে কিনা — যাচাই", "Testing") + '''
 <div class="stats">
@@ -223,7 +230,8 @@ slides.append(S("challenges", "light", head("CHALLENGES", "যা শিখল�
  <div class="prow"><div class="p">🎙️ বাংলা ভয়েস → হিন্দি</div><div class="arrow">➜</div><div class="s">“আমি যে ভাষায় বলি” সেটিং + অটো-সংশোধন</div></div>
  <div class="prow"><div class="p">❌ ভুল জায়গার নাম বলা (hallucination)</div><div class="arrow">➜</div><div class="s">ওয়েব সার্চ + সোর্স যাচাই + “না জানলে অনুমান নয়”</div></div>
  <div class="prow"><div class="p">⏳ ফ্রি লিমিট (ছবি ৪৫ সেকেন্ডে ১টি, মডেলের দৈনিক সীমা)</div><div class="arrow">➜</div><div class="s">কাউন্টডাউন + লোকাল ছবি এডিট + অটো মডেল-সুইচ</div></div>
-</div>'''))
+</div>
+<div class="futurebar"><b>ভবিষ্যতে:</b> ইউজার লগইন · ক্লাউড ডেপ্লয় (HTTPS) · মোবাইল অ্যাপ · উন্নত ছবি এডিট &nbsp;&nbsp;|&nbsp;&nbsp; <b>সীমা:</b> ফ্রি সার্ভিসে ছবি ধীর; AI-র উত্তর সোর্স দেখে যাচাই করুন</div>'''))
 
 slides.append(S("future", "light", head("LIMITS & FUTURE", "সীমাবদ্ধতা ও ভবিষ্যৎ পরিকল্পনা", "Honest limits · what's next") + '''
 <div class="two cols">
@@ -238,10 +246,19 @@ slides.append(S("thanks", "dark hero center", '''
 <div class="logo">✦ Smart Chat</div>
 <h1>ধন্যবাদ</h1>
 <p class="lead">আপনাদের প্রশ্ন ও পরামর্শ স্বাগত &nbsp;·&nbsp; Questions?</p>
-<div class="names">Abdul Aziz · Shajidul Islam (Shajid) · Ayesha Israt Chadni · Eanur Sima · Fatema Akter</div>
+<div class="names">Abdul Aziz · Shajidul Islam (Shajid) · Ayesha Israt · Eanur Sima · Fatema Akter</div>
 <div class="by">Team NeuralNest · Compact Polytechnic Institute</div>'''))
 
-assert [s.split('id="')[1].split('"')[0] for s in slides] == list(NOTES.keys()), "slide ids and notes are out of order"
+byid = {x.split('id="')[1].split('"')[0]: x for x in slides}
+MAIN = [k for k, v in NOTES.items() if v[1] != "backup"]
+missing = [k for k in NOTES if k not in byid]
+assert not missing, f"slides missing for notes: {missing}"
+slides = []
+for k in NOTES:
+    x = byid[k]
+    if k not in MAIN:
+        x = x.replace('class="slide ', 'class="slide backup ', 1).replace("</section>", '<div class="ribbon">BACKUP</div></section>')
+    slides.append(x)
 
 CSS = open(HERE / "deck.css", encoding="utf-8").read()
 JS = open(HERE / "deck.js", encoding="utf-8").read()
@@ -251,9 +268,10 @@ import json  # noqa: E402
 html = f'''<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><title>Smart Chat — Team NeuralNest</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style></head>
 <body><div id="stage">{"".join(slides)}</div>
+<canvas id="snow"></canvas>
 <div id="hud"><span id="count"></span></div>
 <div id="notes" hidden><div class="who"></div><div class="body"></div><div class="hint">N = নোট বন্ধ</div></div>
 <div id="help" hidden>← → / Space: পরের-আগের · F: ফুলস্ক্রিন · N: স্পিকার নোট · G: সব স্লাইড · Home/End</div>
-<script>const NOTES={json.dumps(notes_js, ensure_ascii=False)};{JS}</script></body></html>'''
+<script>const MAIN_COUNT={len(MAIN)};const NOTES={json.dumps(notes_js, ensure_ascii=False)};{JS}</script></body></html>'''
 (OUT / "Smart_Chat_Presentation.html").write_text(html, encoding="utf-8")
 print("html written", len(html) // 1024, "KB")
