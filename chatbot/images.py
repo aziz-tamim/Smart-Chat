@@ -42,6 +42,8 @@ class ImageError(Exception):
 _MULTILINGUAL = re.compile(
     r"(ছবি\s*(আঁক|আক|তৈরি|তৈরী|বান)|এঁকে\s*দাও|चित्र\s*बना|तस्वीर\s*बना|फोटो\s*बना|dibuja\b|dibújame|"
     r"genera\s+una\s+imagen|crea\s+una\s+imagen|dessine\b|génère\s+une\s+image|crée\s+une\s+image|"
+    r"\b(?:chh?obi|sobi|image|photo|picture)\b.{0,40}\b(?:bana+o|banan|anko|aanko|aaka|dao|den)\b|"      # Banglish
+    r"\b(?:bana+o|anko|aanko)\b.{0,25}\b(?:chh?obi|image|photo|picture)\b|"
     r"ارسم|اصنع\s+صورة|zeichne\b|erstelle\s+ein\s+bild|рисуй|нарисуй)", re.I)
 
 

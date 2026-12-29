@@ -50,7 +50,7 @@ def test_retrieval_ranks_relevant_chunk_first():
             "db.txt": ["Normalization reduces redundancy in relational database tables."]}
     top = rag.retrieve("what is paging in memory?", docs, k=1)
     assert top[0][0] == "os.txt" and "Paging" in top[0][1]
-    assert rag.retrieve("zzzz qqqq", docs) == []
+    assert rag.retrieve("zzzz qqqq", docs)             # nothing matches: still shows the model the document
     assert rag.retrieve("anything", {}) == []
 
 
@@ -107,7 +107,7 @@ def test_clean_reply_normalises_citations():
 @pytest.mark.parametrize("text", [
     "Generate an image of a cat", "draw a dragon", "/image sunset over the sea", "Please create a picture of a red car",
     "make me a logo for my coffee shop", "imagine a city on mars", "Can you generate a photo of a lighthouse?",
-    "Show me a picture of the Eiffel Tower"])
+    "Show me a picture of the Eiffel Tower", "ekta cat er chobi banao", "amar jonno ekta chobi anko"])
 def test_image_requests_detected(text):
     assert images.is_image_request(text)
 
@@ -115,7 +115,7 @@ def test_image_requests_detected(text):
 @pytest.mark.parametrize("text", [
     "Explain how to create an image in Photoshop", "create an image classification model in python", "What is an image?",
     "Write a SQL query to find the second highest salary", "how do I draw a graph in matplotlib?", "generate a report",
-    "tell me about paintings by Monet", "I like this picture"])
+    "tell me about paintings by Monet", "I like this picture", "what is image processing", "photo diya ki hobe"])
 def test_normal_questions_not_images(text):
     assert not images.is_image_request(text)
 
@@ -352,6 +352,8 @@ def test_web_search_falls_through_backends_and_never_raises(monkeypatch):
     class Dead(FakeDDGS):
         def text(self, *a, **k): raise RuntimeError("blocked")
     monkeypatch.setattr(ddgs, "DDGS", Dead)
+    monkeypatch.setattr(search, "_wikipedia", lambda q, k: [])
+    monkeypatch.setattr(search.time, "sleep", lambda s: None)
     assert search.web_search("anything") == [] and search.web_search("   ") == []
 
 
@@ -386,3 +388,52 @@ def test_both_palettes_are_complete_and_different():
     light, dark = theme.css(False), theme.css(True)
     assert "__" not in light + dark and "color-scheme:dark" in dark and "color-scheme:light" in light
     assert theme.DARK["bg"] in dark and theme.LIGHT["bg"] in light and theme.DARK["bg"] not in light
+
+
+def test_pinned_chats_come_first_and_pinning_keeps_time():
+    from chatbot import storage
+    a, b = storage.new_conversation(), storage.new_conversation()
+    a["messages"] = [{"role": "user", "content": "old"}]; a["title"] = "old"; storage.save(a)
+    b["messages"] = [{"role": "user", "content": "new"}]; b["title"] = "new"; storage.save(b)
+    assert [c["title"] for c in storage.list_conversations()] == ["new", "old"]
+    before = storage.load(a["id"])["updated"]
+    assert storage.set_pinned(a["id"], True) and not storage.set_pinned("missing", True)
+    ls = storage.list_conversations()
+    assert [c["title"] for c in ls] == ["old", "new"] and ls[0]["pinned"] and storage.load(a["id"])["updated"] == before
+    storage.set_pinned(a["id"], False)
+    assert [c["title"] for c in storage.list_conversations()] == ["new", "old"]
+
+
+def test_results_about_the_exact_name_are_ranked_first_and_images_never_raise(monkeypatch):
+    from chatbot import search
+    import ddgs
+    rows = [{"title": "Chittagong Polytechnic Institute", "url": "https://a.test", "snippet": "Chattogram"},
+            {"title": "Compact Polytechnic Institute, Feni", "url": "https://b.test", "snippet": "Feni Sadar address"}]
+    ranked = search._rank([{"title": r["title"], "url": r["url"], "snippet": r["snippet"]} for r in rows],
+                          "Compact Polytechnic Institute Feni address")
+    assert ranked[0]["url"] == "https://b.test"
+
+    class Dead:
+        def __init__(self, **kw): pass
+        def images(self, *a, **k): raise RuntimeError("blocked")
+    monkeypatch.setattr(ddgs, "DDGS", Dead)
+    assert search.image_search("anything") == []
+    assert search._relevant("Compact Polytechnic Institute Feni building", "Compact Polytechnic Institute location")
+    assert not search._relevant("Actor in a green movie poster", "Compact Polytechnic Institute location")
+    page = {"title": "Compact Polytechnic Institute", "snippet": "", "url": "https://cpifeni.edu.bd", "image": "https://cpifeni.edu.bd/a.jpg"}
+    junk = {"title": "Weather", "snippet": "", "url": "https://w.test", "image": "https://w.test/x.jpg"}
+    assert [p["thumb"] for p in search.pictures([junk, page], "Compact Polytechnic Institute location")][0] == page["image"]
+
+
+def test_failed_search_tells_the_model_not_to_guess():
+    from chatbot import llm
+    p = llm.build_system_prompt("General Assistant", "Balanced", web_failed=True)
+    assert "CANNOT verify" in p and "Never guess a location" in p
+
+
+def test_summarize_this_document_always_sees_the_document():
+    from chatbot import rag
+    docs = {"notes.txt": [f"chunk number {i} about paging and semaphores" for i in range(12)]}
+    got = rag.retrieve("Summarize the key points of this document", docs)
+    assert len(got) == 8 and got[0][1].startswith("chunk number 0") and got == sorted(got, key=lambda e: int(e[1].split()[2]))
+    assert rag.retrieve("anything at all here", {}) == []

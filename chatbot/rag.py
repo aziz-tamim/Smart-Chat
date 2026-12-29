@@ -86,12 +86,31 @@ def _tokens(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP and len(w) > 1]
 
 
+_OVERVIEW = re.compile(r"\b(?:summari[sz]e|summary|overview|key points?|main points?|main ideas?|outline|quiz|flashcards?|"
+                      r"explain|this (?:document|file|pdf|paper|note|notes|text)|the (?:document|file|pdf|notes)|"
+                      r"whole|entire|everything|tl;?dr)\b", re.I)
+
+
+def _spread(entries: list[tuple[str, str]], k: int) -> list[tuple[str, str]]:
+    """k chunks spread evenly through the document(s), in reading order."""
+    if len(entries) <= k:
+        return entries
+    step = len(entries) / k
+    return [entries[int(i * step)] for i in range(k)]
+
+
 def retrieve(query: str, documents: dict[str, list[str]], k: int = TOP_K_CHUNKS) -> list[tuple[str, str]]:
-    """Return up to k (filename, chunk) pairs ranked by TF-IDF relevance to the query."""
+    """Return up to k (filename, chunk) pairs ranked by TF-IDF relevance to the query.
+    'Summarize this document' style questions (or questions that match nothing) get the document itself,
+    spread evenly, so the model always sees what was attached."""
     entries = [(name, c) for name, chunks in documents.items() for c in chunks]
-    q = set(_tokens(query))
-    if not entries or not q:
+    if not entries:
         return []
+    if _OVERVIEW.search(query):
+        return _spread(entries, max(k, 8))
+    q = set(_tokens(query))
+    if not q:
+        return _spread(entries, k)
     tokenised = [Counter(_tokens(c)) for _, c in entries]
     n = len(entries)
     df = {t: sum(1 for tc in tokenised if t in tc) for t in q}
@@ -102,4 +121,4 @@ def retrieve(query: str, documents: dict[str, list[str]], k: int = TOP_K_CHUNKS)
         if score > 0:
             scored.append((score, entry))
     scored.sort(key=lambda s: s[0], reverse=True)
-    return [e for _, e in scored[:k]]
+    return [e for _, e in scored[:k]] or _spread(entries, k)

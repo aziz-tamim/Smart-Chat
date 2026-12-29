@@ -6,10 +6,10 @@ import hashlib
 import html
 import os
 import re
+import time
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
 from chatbot import attachments, imageedit, images, llm, rag, search, settings, storage, theme, voice
@@ -34,6 +34,7 @@ def init_state():
     ss.setdefault("gen_error", None)
     ss.setdefault("notices", [])          # [(kind, text)] shown once after a rerun
     ss.setdefault("api_key", os.getenv("GROQ_API_KEY", ""))
+    ss.setdefault("renaming", None)       # id of the chat being renamed in the sidebar
     ss.setdefault("editing", None)        # index of the user message being edited
     ss.setdefault("speak_id", None)       # reply that should be read aloud once
 
@@ -88,6 +89,16 @@ def live_models(key: str) -> frozenset:
     return frozenset(llm.available_models(key)) if key else frozenset()
 
 
+@st.cache_resource
+def _cooldowns() -> dict:
+    """model id -> time until which its free limit is considered used up (shared by all sessions)."""
+    return {}
+
+
+def _cooling(model_id: str) -> bool:
+    return _cooldowns().get(model_id, 0) > time.time()
+
+
 init_state()
 prefs = st.session_state.prefs
 dark = bool(prefs["dark"])
@@ -102,6 +113,21 @@ messages = conv["messages"]
 # a key supplied after the "missing key" error should not leave a stale error behind
 if st.session_state.api_key.strip() and st.session_state.gen_error == MISSING_KEY_MSG:
     st.session_state.gen_error = None
+
+
+def html_frame(markup: str, height: int):
+    """A small script-enabled frame (hover toolbar, audio player). st.iframe replaces the deprecated components.html."""
+    if hasattr(st, "iframe"):
+        st.iframe(markup, height=height)
+    else:                                          # older Streamlit
+        import streamlit.components.v1 as components
+        components.html(markup, height=height)
+
+
+def helper_model_id() -> str:
+    """Model for small side jobs (search query, image prompt): the first one whose limit is not used up."""
+    ids = list(AVAILABLE.values())
+    return next((m for m in ids if not _cooling(m)), ids[0])
 
 
 def pick(options, value, default=0):
@@ -120,32 +146,69 @@ with st.sidebar:
         st.rerun()
 
     saved = storage.list_conversations()
-    if saved:
-        st.markdown('<div class="side-label">Recents</div>', unsafe_allow_html=True)
-        for c in saved[:12]:
-            is_cur = c["id"] == conv["id"]
+
+    def commit_rename(cid: str):
+        title = st.session_state.get(f"rn_{cid}", "")
+        if storage.rename(cid, title) and cid == conv["id"]:
+            conv["title"] = storage.make_title(title, 60)
+        st.session_state.renaming = None
+
+    def chat_row(c: dict):
+        is_cur = c["id"] == conv["id"]
+        if st.session_state.renaming == c["id"]:
             row = st.columns([6, 1], vertical_alignment="center", gap="small")
-            if row[0].button(c["title"], key=f"chat_{c['id']}", width="stretch",
-                             type="primary" if is_cur else "secondary") and not is_cur:
-                loaded = storage.load(c["id"])
-                if loaded:
-                    switch_to(loaded)
-                    st.rerun()
-            with row[1].popover("", icon=":material/more_horiz:", help="Rename or delete"):
-                st.markdown('<div class="pop-title">Rename chat</div>', unsafe_allow_html=True)
-                new_title = st.text_input("Chat name", value=c["title"], key=f"rn_{c['id']}", max_chars=60,
-                                          label_visibility="collapsed", placeholder="Chat name")
-                if st.button("Save", key=f"sv_{c['id']}", icon=":material/check:", type="primary", width="stretch"):
-                    if storage.rename(c["id"], new_title):
-                        if c["id"] == conv["id"]:
-                            conv["title"] = storage.make_title(new_title, 60)
-                    st.rerun()
-                st.markdown('<div class="pop-sep"></div>', unsafe_allow_html=True)
-                if st.button("Delete chat", key=f"rm_{c['id']}", icon=":material/delete:", type="tertiary", width="stretch"):
-                    storage.delete(c["id"])
-                    if c["id"] == conv["id"]:
-                        switch_to(storage.new_conversation())
-                    st.rerun()
+            row[0].text_input("Chat name", value=c["title"], key=f"rn_{c['id']}", max_chars=60,
+                              label_visibility="collapsed", on_change=commit_rename, args=(c["id"],))
+            if row[1].button("", key=f"rn_cancel_{c['id']}", icon=":material/close:", type="tertiary", help="Cancel"):
+                st.session_state.renaming = None
+                st.rerun()
+            return
+        row = st.columns([8, 1, 1], vertical_alignment="center", gap="small")
+        if row[0].button(c["title"], key=f"chat_{c['id']}", width="stretch",
+                         type="primary" if is_cur else "secondary") and not is_cur:
+            loaded = storage.load(c["id"])
+            if loaded:
+                switch_to(loaded)
+                st.rerun()
+        pin_key = f"pin_{'on' if c['pinned'] else 'off'}_{c['id']}"
+        if row[1].button("", key=pin_key, icon=":material/push_pin:", type="tertiary",
+                         help="Unpin chat" if c["pinned"] else "Pin chat"):
+            storage.set_pinned(c["id"], not c["pinned"])
+            st.rerun()
+        with row[2].popover("", icon=":material/more_horiz:", help="More"):
+            if st.button("Rename", key=f"ren_{c['id']}", icon=":material/edit:", width="stretch"):
+                st.session_state.renaming = c["id"]
+                st.rerun()
+            if st.button("Unpin chat" if c["pinned"] else "Pin chat", key=f"mpin_{c['id']}",
+                         icon=":material/keep_off:" if c["pinned"] else ":material/keep:", width="stretch"):
+                storage.set_pinned(c["id"], not c["pinned"])
+                st.rerun()
+            st.markdown('<div class="pop-sep"></div>', unsafe_allow_html=True)
+            if st.button("Delete", key=f"rm_{c['id']}", icon=":material/delete:", width="stretch"):
+                storage.delete(c["id"])
+                if c["id"] == conv["id"]:
+                    switch_to(storage.new_conversation())
+                st.rerun()
+
+    needle = ""
+    if len(saved) > 8:
+        needle = st.text_input("Search chats", placeholder="Search chats", icon=":material/search:",
+                               label_visibility="collapsed", key="side_search").strip().lower()
+    shown = [c for c in saved if needle in c["title"].lower()] if needle else saved
+    pinned = [c for c in shown if c["pinned"]]
+    recent = [c for c in shown if not c["pinned"]][:40 if needle else 25]
+    rows = len(pinned) + len(recent)
+    with st.container(height=min(rows * 42 + 70, 330) if rows > 6 else "content", border=False):
+        if pinned:
+            st.markdown('<div class="side-label chats">Pinned</div>', unsafe_allow_html=True)
+            for c in pinned:
+                chat_row(c)
+        if recent:
+            st.markdown('<div class="side-label chats">Chats</div>', unsafe_allow_html=True)
+            for c in recent:
+                chat_row(c)
+        if needle and not rows:
+            st.caption("No chats match your search.")
 
     st.markdown('<div class="side-label">Settings</div>', unsafe_allow_html=True)
     with st.expander("Mode & model", icon=":material/tune:", expanded=False):
@@ -267,8 +330,19 @@ def link_citations(text: str, web: list[dict]) -> str:
     """Turn the model's [W1] markers into small numbered links to the sources."""
     def repl(match):
         n = int(match.group(1))
-        return f"[[{n}]]({web[n - 1]['url']})" if 1 <= n <= len(web) else ""
+        return f"[[{n}]]({web[n - 1]['url'].replace(')', '%29').replace(' ', '%20')})" if 1 <= n <= len(web) else ""
     return re.sub(r"\s?\[W(\d+)\]", lambda mo: " " + repl(mo) if repl(mo) else "", text) if web else text
+
+
+def stream_with_citations(chunks, web: list[dict]) -> str:
+    """Typing effect like st.write_stream, but [W1] markers already show as numbered links while streaming."""
+    box, text = st.empty(), ""
+    for piece in chunks:
+        text += piece
+        shown = re.sub(r"\s?\[W?\d*$", "", text) if web else text      # hide a half-typed marker such as "[W"
+        box.markdown(link_citations(shown, web) + " ▌")
+    box.markdown(link_citations(text, web))
+    return text
 
 
 def msg_id(m: dict) -> str:
@@ -284,13 +358,14 @@ for idx, m in enumerate(messages):
     with st.chat_message(m["role"], avatar=AVATAR if m["role"] == "assistant" else None):
         if m["role"] == "user" and st.session_state.editing == idx:
             new_text = st.text_area("Edit message", value=m["content"], key=f"edit_text_{idx}",
-                                    label_visibility="collapsed", height=110)
-            save_col, cancel_col, _ = st.columns([1, 1, 2], gap="small")
-            if save_col.button("Save & resend", key=f"edit_save_{idx}", type="primary", disabled=not new_text.strip()):
-                apply_edit(idx, new_text)
-            if cancel_col.button("Cancel", key=f"edit_cancel_{idx}"):
-                st.session_state.editing = None
-                st.rerun()
+                                    label_visibility="collapsed",
+                                    height=min(240, max(68, 25 * (len(m["content"]) // 70 + m["content"].count("\n") + 1) + 16)))
+            with st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+                if st.button("Cancel", key=f"edit_cancel_{idx}"):
+                    st.session_state.editing = None
+                    st.rerun()
+                if st.button("Send", key=f"edit_save_{idx}", type="primary", disabled=not new_text.strip()):
+                    apply_edit(idx, new_text)
         else:
             st.markdown(m["content"])
         if m.get("voice"):
@@ -317,18 +392,22 @@ for idx, m in enumerate(messages):
         if (m["role"] == "user" and st.session_state.editing != idx
                 and not (idx == last_idx and not st.session_state.gen_error)):
             with st.container(key=f"actions_{idx}"):
-                components.html(theme.message_actions_html(m["content"], idx, dark), height=34)
+                html_frame(theme.message_actions_html(m["content"], idx, dark), 34)
             if st.button("Edit", key=f"editbtn_{idx}"):          # clicked by the hover toolbar (hidden by CSS)
                 st.session_state.editing = idx
                 st.rerun()
         if idx == last_idx and m["role"] == "assistant" and not m.get("image") and not st.session_state.gen_error:
             spoken = voice.speech_text(m["content"])
             if spoken:
-                components.html(
-                    voice.player_html(spoken, msg_id(m), st.session_state.speak_id == msg_id(m),
-                                      lang=voice.detect_lang(spoken), dark=dark), height=44)
+                html_frame(voice.player_html(spoken, msg_id(m), st.session_state.speak_id == msg_id(m),
+                                             lang=voice.detect_lang(spoken), dark=dark), 44)
         if m.get("attachments"):
             st.caption("  ·  ".join(f":material/description: {n}" for n in m["attachments"]))
+        if m.get("web_images"):
+            st.markdown('<div class="web-images">' + "".join(
+                f'<a href="{html.escape(i["url"], quote=True)}" target="_blank" rel="noopener noreferrer" title="{html.escape(i["title"], quote=True)}">'
+                f'<img src="{html.escape(i["thumb"], quote=True)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>'
+                for i in m["web_images"]) + "</div>", unsafe_allow_html=True)
         if m.get("web_sources"):
             st.caption(f":material/public: Searched the web for “{m['web_query']}”" if m.get("web_query")
                        else ":material/public: Sources")
@@ -354,22 +433,24 @@ def generate_reply():
     question = last["content"]
     excerpts = rag.retrieve(question, conv["documents"]) if conv["documents"] else []
     try:
-        web, web_note, query = [], "", ""
+        web, web_note, query, web_images = [], "", "", []
         do_search = web_mode == "Always" or (web_mode.startswith("Auto") and search.needs_search(
             question, bool(conv["documents"]), bool(last.get("images"))))
         if do_search:
             with st.spinner("Searching the web…"):
-                helper = llm.build_model(next(iter(AVAILABLE.values())), 0.0, key)
+                helper = llm.build_model(helper_model_id(), 0.0, key)
                 query = llm.make_search_query(helper, messages)
-                web = search.web_search(query, k=6)
+                web = search.web_search(query, k=6, extra_queries=(question,))
             if web:
                 with st.spinner("Reading the top results…"):
-                    web = search.enrich(web)
+                    web = search.enrich(web, pages=3)
+                web_images = search.pictures(web, query)
             else:
-                web_note = "Web search was unavailable, so this answer uses the model's own knowledge."
+                web_note = "Web search returned nothing, so this answer could not be checked online."
         spoke_lang = next((m.get("voice_lang") for m in reversed(messages[-3:]) if m.get("voice_lang")), "")
         system = llm.build_system_prompt(persona, style, excerpts, instructions,
-                                         spoke_lang if spoke_lang != "English" else "", web)
+                                         spoke_lang if spoke_lang != "English" else "", web,
+                                         web_failed=bool(do_search and not web))
         lc = llm.to_lc_messages(system, messages)
         model_id, note = AVAILABLE[model_label], ""
         if llm.has_pictures(lc):                  # the chosen text model cannot see pictures
@@ -378,10 +459,24 @@ def generate_reply():
             if model_id != attachments.VISION_MODEL:
                 note = "Looked at your picture with Qwen 3.8 (vision model)"
             model_id = attachments.VISION_MODEL
-        model = llm.build_model(model_id, temperature, key)
-        with st.spinner("Thinking…"):          # outside the bubble: a failure must not leave an empty one
-            stream = llm.stream_reply(model, lc)
-            first = next(stream, None)         # surfaces auth/network errors before streaming starts
+        has_pics = llm.has_pictures(lc)
+        order = [model_id] + ([] if has_pics else [m for m in AVAILABLE.values() if m != model_id])
+        candidates = [m for m in order if not _cooling(m)] + [m for m in order if _cooling(m)]   # used-up ones last
+        for n, cand in enumerate(candidates):
+            model = llm.build_model(cand, temperature, key)
+            try:
+                with st.spinner("Thinking…"):  # outside the bubble: a failure must not leave an empty one
+                    stream = llm.stream_reply(model, lc)
+                    first = next(stream, None)  # surfaces auth/network errors before streaming starts
+            except Exception as exc:
+                if llm.is_rate_limit(exc) and n < len(candidates) - 1:
+                    _cooldowns()[cand] = time.time() + 600     # skip it for 10 minutes, try the next one quietly
+                    continue
+                raise
+            if cand != model_id:
+                label = next((k for k, v in AVAILABLE.items() if v == cand), cand)
+                note = f"Answered by {label} because {model_label}'s free limit is used up for now"
+            break
         if first is None:
             raise RuntimeError("The model returned an empty reply.")
 
@@ -389,18 +484,20 @@ def generate_reply():
             yield first
             yield from stream
         with st.chat_message("assistant", avatar=AVATAR):
-            reply = st.write_stream(chained())
+            reply = stream_with_citations(chained(), web)
         entry = {"role": "assistant", "content": link_citations(llm.clean_reply(reply), web)}
         if excerpts:
             entry["sources"] = [f"[{i}] {n}: {c[:200]}…" for i, (n, c) in enumerate(excerpts, 1)]
         if web:
             entry["web_sources"] = [{"title": r["title"], "url": r["url"]} for r in web]
             entry["web_query"] = query
+            if web_images:
+                entry["web_images"] = web_images
         if web_note:
             entry["web_note"] = web_note
         if note:
             entry["note"] = note
-        if followups_on:
+        if followups_on and not re.search(r"\b(?:translate|translation|convert|rewrite|rephrase|paraphrase|proofread|correct|in english|to english)\b", question, re.I):
             entry["followups"] = llm.suggest_followups(model, question, entry["content"])
         messages.append(entry)
         st.session_state.speak_id = msg_id(entry) if should_speak(messages[-2]) else None
@@ -479,7 +576,7 @@ def generate_image_reply():
             with st.spinner("Painting your image… usually 5–20 seconds"):
                 prompt = images.strip_command(request)
                 if key:  # let the chat model write a richer prompt (optional step)
-                    prompt = images.enhance_prompt(llm.build_model(next(iter(AVAILABLE.values())), 0.7, key), request, previous)
+                    prompt = images.enhance_prompt(llm.build_model(helper_model_id(), 0.7, key), request, previous)
                 data, ext = images.fetch_image(
                     prompt, image_size,
                     on_wait=lambda s: note.info(f"The free image service allows one picture every 45 seconds "

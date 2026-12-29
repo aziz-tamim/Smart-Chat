@@ -12,10 +12,10 @@ An AI chatbot built with **Streamlit**, **LangChain** and **Groq** (open-source 
   - Say *"draw a ..."* or `/image ...` to generate one (Pollinations.ai FLUX, free); follow up with *"make it nighttime"* to edit
 - **Voice in any language**: mic button (Groq Whisper) + spoken replies in the language of the answer. Choose the languages you speak under *Voice & images*; with one language it is forced, with several the app corrects Whisper's look-alike mistakes (e.g. Bangla heard as Hindi)
 - **Chat with your documents**: PDF, Word (.docx), TXT, MD, CSV, JSON and code files, with cited sources, plus one-click quick actions (summarize, quiz me, flashcards ...)
-- **Web search with sources, like ChatGPT**: in *Auto* mode the app decides by itself when a question needs the web (facts, places, news, prices ...), writes a good search query, reads the top pages, answers with numbered citations [1] [2] and shows the source links under the answer. Choose Auto / Always / Off in *Tools & personalization*
+- **Web search with sources, like ChatGPT**: in *Auto* mode the app decides by itself when a question needs the web (facts, places, news, prices ...), writes a good search query, reads the top pages, answers with numbered citations [1] [2], and shows the source links and matching pictures under the answer. Searches run in English even if you write Bangla or Banglish, results about similarly named places are filtered out, and if nothing can be found the bot says so instead of guessing. Choose Auto / Always / Off in *Tools & personalization*
 - **Follow-up suggestions** after each answer, **custom instructions** ("about you"), saved chats you can **rename / delete**, export as Markdown / JSON
 - Friendly error messages, retry / regenerate, long-chat trimming
-- 95 automated tests (`pytest`) and a browser QA run (`python tests/ui_check.py`) that checks layout on desktop/laptop/phone and text contrast in both themes
+- 106 automated tests (`pytest`) and a browser QA run (`python tests/ui_check.py`) that checks layout on desktop/laptop/phone and text contrast in both themes
 
 ## Setup
 ```
@@ -49,6 +49,7 @@ Run the tests with `python -m pytest`. Layout QA across desktop/laptop/phone siz
 | `chatbot/theme.py` | custom CSS theme + greeting |
 | `.streamlit/config.toml` | colour theme |
 | `tests/ui_check.py`, `tests/qa_server.py` | browser layout QA with a fake model |
+| `presentation/` | showcase deck (HTML/PDF/PPTX) and the Bangla speaking script (`python presentation/build_deck.py`, `render.py`, `export_all.py`) |
 | `tests/` | unit + UI tests (fake model, no network needed) |
 
 ## Demo script

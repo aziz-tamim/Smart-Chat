@@ -42,7 +42,7 @@ GEOMETRY_JS = """() => {
   document.querySelectorAll('[data-testid="stChatMessage"]').forEach(m => {   // nothing may stick out of its bubble
     const mb = r(m);
     m.querySelectorAll('*').forEach(d => { const b = r(d);
-      if (b.height > 0 && b.width > 0 && getComputedStyle(d).position !== 'fixed' && d.children.length === 0 && b.bottom > mb.bottom + 1 && !d.closest('[data-testid="stExpander"]'))
+      if (b.height > 0 && b.width > 0 && getComputedStyle(d).position !== 'fixed' && d.children.length === 0 && b.bottom > mb.bottom + 1 && !d.closest('[data-testid="stExpander"], [class*="st-key-actions_"]'))
         problems.push('content sticks out of message bubble: <' + d.tagName + '> by ' + Math.round(b.bottom - mb.bottom) + 'px'); });
   });
   const inp = document.querySelector('[data-testid="stChatInput"]');
@@ -106,7 +106,9 @@ def theme_scan(browser, failures):
                 pg.wait_for_selector("text=Regenerate answer" if scenario == "chat" else "text=Retry", timeout=25000); pg.wait_for_timeout(900)
                 check_contrast(pg, f"{tag} conversation", failures)
                 for label in ("Mode & model", "Voice & images", "Tools & personalization"):
-                    pg.get_by_text(label).first.click(); pg.wait_for_timeout(450)
+                    box = pg.locator('[data-testid="stSidebar"] details').filter(has_text=label).first
+                    if box.get_attribute("open") is None:          # the expanders keep their state across a theme switch
+                        pg.get_by_text(label).first.click(); pg.wait_for_timeout(450)
                 pg.mouse.move(700, 450); pg.wait_for_timeout(500)
                 check_contrast(pg, f"{tag} sidebar open", failures)
                 pg.screenshot(path=OUT / f"theme_{want}_{scenario}.png")

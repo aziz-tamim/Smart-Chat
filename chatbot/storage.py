@@ -62,8 +62,8 @@ def list_conversations() -> list[dict]:
         conv = load(p.stem)
         if conv and (conv["messages"] or conv["documents"]):
             items.append({"id": conv["id"], "title": conv.get("title", "Untitled"),
-                          "updated": conv.get("updated", 0)})
-    return sorted(items, key=lambda c: c["updated"], reverse=True)
+                          "updated": conv.get("updated", 0), "pinned": bool(conv.get("pinned"))})
+    return sorted(items, key=lambda c: (c["pinned"], c["updated"]), reverse=True)   # pinned first, then newest
 
 
 def delete(conv_id: str) -> None:
@@ -86,6 +86,15 @@ def rename(conv_id: str, title: str) -> bool:
         return False
     conv["title"] = title
     save(conv, touch=False)                             # renaming should not reorder the list
+    return True
+
+
+def set_pinned(conv_id: str, pinned: bool) -> bool:
+    conv = load(conv_id)
+    if not conv:
+        return False
+    conv["pinned"] = bool(pinned)
+    save(conv, touch=False)
     return True
 
 

@@ -12,4 +12,5 @@ langdetect>=1.0
 # development / QA only
 pytest>=8.0
 playwright>=1.40
+python-pptx   # only to rebuild presentation/ (dev)
 gTTS>=2.5      # only to make sample speech for tests

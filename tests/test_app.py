@@ -194,7 +194,7 @@ def test_web_search_failure_degrades_gracefully(monkeypatch):
     [s for s in at.selectbox if s.label == "Web search"][0].set_value("Always").run()
     at.chat_input[0].set_value("anything new?").run()
     assert not at.exception and not at.error and at.chat_message[1].markdown[0].value == "Hello from fake model"
-    assert any("Web search was unavailable" in c.value for c in at.caption)
+    assert any("returned nothing" in c.value for c in at.caption)
 
 
 def test_document_quick_actions_start_a_chat(monkeypatch):
@@ -336,3 +336,67 @@ def test_auto_mode_searches_and_cites_like_chatgpt(monkeypatch):
     calls.clear()
     at.chat_input[0].set_value("hello").run()
     assert not calls                                            # chit-chat is not searched
+
+
+def test_pin_and_inline_rename_from_sidebar(monkeypatch):
+    from chatbot import storage as st_
+    at = make_app(monkeypatch, FakeModel())
+    at.chat_input[0].set_value("first chat").run()
+    cid = at.session_state["conv"]["id"]
+    [b for b in at.button if b.key == "new_chat"][0].click().run()
+    at.chat_input[0].set_value("second chat").run()
+    [b for b in at.button if b.key == f"pin_off_{cid}"][0].click().run()
+    assert not at.exception and st_.list_conversations()[0]["id"] == cid
+    assert any(b.key == f"pin_on_{cid}" for b in at.button)
+    [b for b in at.button if b.key == f"mpin_{cid}"][0].click().run()          # menu item unpins again
+    assert not st_.list_conversations()[0]["pinned"]
+    [b for b in at.button if b.key == f"ren_{cid}"][0].click().run()
+    box = [t for t in at.text_input if t.key == f"rn_{cid}"][0]
+    box.set_value("Renamed by me").run()
+    assert st_.load(cid)["title"] == "Renamed by me" and not [t for t in at.text_input if t.key == f"rn_{cid}"]
+
+
+def test_rate_limited_model_falls_back_to_the_next_one(monkeypatch):
+    used = []
+
+    class Limited(FakeModel):
+        def stream(self, messages):
+            raise RuntimeError("Error code: 429 - rate limit reached")
+
+    ok = FakeModel()
+
+    def build(model_id, *a, **k):
+        used.append(model_id)
+        return Limited() if len(used) == 1 else ok
+    monkeypatch.setenv("GROQ_API_KEY", "k-test")
+    monkeypatch.setattr(llm, "build_model", build)
+    monkeypatch.setattr(llm, "available_models", lambda key: set())
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.chat_input[0].set_value("hello there").run()
+    assert not at.exception and not at.error
+    msgs = at.session_state["conv"]["messages"]
+    assert msgs[-1]["content"] == "Hello from fake model" and "Answered by" in msgs[-1]["note"]
+
+
+def test_used_up_model_is_skipped_next_time(monkeypatch):
+    """After a 429 the model is not retried for a while, so later answers are not slowed by a failed call."""
+    used = []
+
+    class Limited(FakeModel):
+        def stream(self, messages):
+            raise RuntimeError("Error code: 429 - rate limit reached")
+
+    def build(model_id, *a, **k):
+        used.append(model_id)
+        return Limited() if len(set(used)) == 1 else FakeModel()
+    monkeypatch.setenv("GROQ_API_KEY", "k-test")
+    monkeypatch.setattr(llm, "build_model", build)
+    monkeypatch.setattr(llm, "available_models", lambda key: set())
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.chat_input[0].set_value("first").run()
+    at.chat_input[0].set_value("second").run()
+    assert not at.exception and not at.error
+    first_model = used[0]
+    second_round = used[used.index(first_model) + 2:]
+    assert first_model not in second_round[:2]           # the limited model is not tried first again
+    assert at.session_state["conv"]["messages"][-1]["content"] == "Hello from fake model"
