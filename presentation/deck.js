@@ -24,12 +24,12 @@ const hp=document.getElementById('help');hp.hidden=false;setTimeout(()=>hp.hidde
 
 // ---- falling snow (winter theme): white on dark slides, soft ice-blue on light ones
 (()=>{const cv=document.getElementById('snow');if(!cv)return;const cx=cv.getContext('2d');let W=0,H=0,fl=[];
- const mk=(r)=>({x:Math.random()*W,y:r?Math.random()*H:-12,r:(Math.random()*2.6+1.2),vy:Math.random()*0.8+0.55,ph:Math.random()*6.28,sw:Math.random()*0.7+0.2,a:Math.random()*0.4+0.5});
- function rs(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);fl=Array.from({length:Math.round(W*H/7500)},()=>mk(true))}
- function draw(t){cx.clearRect(0,0,W,H);const dark=(document.querySelector('.slide.on')||{classList:{contains:()=>true}}).classList.contains('dark');const k=W/1920+0.35;
-  for(const f of fl){const x=f.x+Math.sin(t/1400*f.sw+f.ph)*22;cx.beginPath();cx.arc(x,f.y,f.r*k,0,6.283);
-   if(dark){cx.fillStyle=`rgba(255,255,255,${f.a})`;}else{cx.fillStyle=`rgba(150,175,235,${f.a*0.85})`;cx.strokeStyle='rgba(255,255,255,.9)';cx.lineWidth=1;}
-   cx.fill();if(!dark)cx.stroke();}}
+ const mk=(r)=>({x:Math.random()*W,y:r?Math.random()*H:-12,r:(Math.random()*1.7+0.9),vy:Math.random()*0.45+0.3,ph:Math.random()*6.28,sw:Math.random()*0.5+0.15,a:Math.random()*0.3+0.3});
+ function rs(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);fl=Array.from({length:Math.round(W*H/20000)},()=>mk(true))}
+ function draw(t){cx.clearRect(0,0,W,H);const dark=(document.querySelector('.slide.on')||{classList:{contains:()=>true}}).classList.contains('dark');const k=W/1920+0.25;
+  for(const f of fl){const x=f.x+Math.sin(t/1800*f.sw+f.ph)*14;cx.beginPath();cx.arc(x,f.y,f.r*k,0,6.283);
+   if(dark){cx.fillStyle=`rgba(255,255,255,${f.a})`;}else{cx.fillStyle=`rgba(140,165,225,${f.a*0.6})`;}
+   cx.fill();}}
  function step(t){for(const f of fl){f.y+=f.vy*(H/1080+0.3);if(f.y>H+10){Object.assign(f,mk(false));}}draw(t);if(!document.body.classList.contains('export'))requestAnimationFrame(step)}
  addEventListener('resize',rs);rs();
  if(document.body.classList.contains('export')||matchMedia('(prefers-reduced-motion: reduce)').matches)draw(0);else requestAnimationFrame(step);
